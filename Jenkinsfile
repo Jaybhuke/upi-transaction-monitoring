@@ -2,28 +2,60 @@
 pipeline {
     agent any
 
+    environment {
+        APP_HOST = '172.31.12.17'
+        APP_DIR = '/home/ec2-user/sre-upi-monitoring'
+    }
+
     stages {
         stage('Checkout') {
             steps {
-                echo 'Source code is available in workspace'
+                echo 'Jenkins has checked out the GitHub repository'
             }
         }
 
-        stage('Install Dependencies') {
+        stage('Remote Connection Test') {
             steps {
-                sh 'python3 -m pip install -r requirements.txt'
+                sshagent(credentials: ['app-server-ssh']) {
+                    sh '''
+                        ssh -o StrictHostKeyChecking=accept-new \
+                        ec2-user@${APP_HOST} \
+                        "hostname && whoami"
+                    '''
+                }
+            }
+        }
+
+        stage('Pull Latest Code') {
+            steps {
+                sshagent(credentials: ['app-server-ssh']) {
+                    sh '''
+                        ssh ec2-user@${APP_HOST} \
+                        "cd ${APP_DIR} && git pull origin main"
+                    '''
+                }
             }
         }
 
         stage('Run Tests') {
             steps {
-                sh 'python3 -m pytest -v'
+                sshagent(credentials: ['app-server-ssh']) {
+                    sh '''
+                        ssh ec2-user@${APP_HOST} \
+                        "cd ${APP_DIR} && sudo docker compose exec -T api python -m pytest -v"
+                    '''
+                }
             }
         }
 
         stage('Build Docker Image') {
             steps {
-                sh 'docker build -t upi-monitoring-api:latest .'
+                sshagent(credentials: ['app-server-ssh']) {
+                    sh '''
+                        ssh ec2-user@${APP_HOST} \
+                        "cd ${APP_DIR} && sudo docker compose build api"
+                    '''
+                }
             }
         }
     }
